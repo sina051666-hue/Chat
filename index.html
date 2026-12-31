@@ -24,11 +24,6 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .actions button{font-size:12px;padding:7px}
 #error{color:#ff7777;direction:ltr;text-align:center;overflow-wrap:anywhere}
 #status{text-align:center;color:#a8c4ff;font-size:12px}
-.presence{background:#222d3d;border-radius:12px;padding:12px;margin:12px 0;font-size:13px}
-.person{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #394457}
-.person:last-child{border:0}
-.online{color:#4ade80}
-.offline{color:#a1a1aa}
 </style>
 </head>
 <body>
@@ -44,10 +39,6 @@ button:disabled{opacity:.5;cursor:not-allowed}
 
 <div class="panel" id="chat">
 <h2>Private Chat</h2>
-<div class="presence">
-<div class="person"><span>Sina</span><span id="sinaPresence">در حال بررسی...</span></div>
-<div class="person"><span>rj</span><span id="rjPresence">در حال بررسی...</span></div>
-</div>
 <p id="status">متصل</p>
 <div id="messages"></div>
 <input id="message" placeholder="پیامت رو بنویس...">
@@ -59,69 +50,83 @@ button:disabled{opacity:.5;cursor:not-allowed}
 
 <script src="https://cdn.jsdelivr.net/npm/appwrite@30.1.0"></script>
 <script>
-const {Client,Account,TablesDB,Realtime,ID,Permission,Role,Query}=Appwrite;
+const {
+ Client, Account, TablesDB, Realtime,
+ ID, Permission, Role, Query
+} = Appwrite;
 
-const ENDPOINT="https://nyc.cloud.appwrite.io/v1";
-const PROJECT_ID="6b364e990035096d16ee";
-const DATABASE_ID="6b364f0b002a2c197f0c";
-const TABLE_ID="6b364f380018102e32a2";
-const PRESENCE_TABLE_ID="6b3681e1002446a4808d";
+const ENDPOINT = "https://nyc.cloud.appwrite.io/v1";
+const PROJECT_ID = "6b364e990035096d16ee";
+const DATABASE_ID = "6b364f0b002a2c197f0c";
+const TABLE_ID = "6b364f380018102e32a2";
 
-const SINA_ID="6b36547b003dc70a1486";
-const RJ_ID="6b3654bf0001ade3d8cf";
+const SINA_ID = "6b36547b003dc70a1486";
+const RJ_ID = "6b3654bf0001ade3d8cf";
 
-const USERS={
- sina:"sina051666@gmail.com",
- rj:"Sina051666666@gmail.com"
+const USERS = {
+ sina: "sina051666@gmail.com",
+ rj: "Sina051666666@gmail.com"
 };
 
-const client=new Client().setEndpoint(ENDPOINT).setProject(PROJECT_ID);
-const account=new Account(client);
-const tablesDB=new TablesDB(client);
-const realtime=new Realtime(client);
-const $=id=>document.getElementById(id);
+const client = new Client()
+ .setEndpoint(ENDPOINT)
+ .setProject(PROJECT_ID);
 
-let currentUser=null;
-let subscription=null;
-let presenceSubscription=null;
-let heartbeatTimer=null;
-let displayTimer=null;
-let loading=false;
-let refreshAgain=false;
-let presenceRows=[];
-let leaving=false;
+const account = new Account(client);
+const tablesDB = new TablesDB(client);
+const realtime = new Realtime(client);
+
+const $ = id => document.getElementById(id);
+
+let currentUser = null;
+let subscription = null;
+let loading = false;
+let refreshAgain = false;
 
 function displayName(id){
- if(id===SINA_ID)return "Sina";
- if(id===RJ_ID)return "rj";
+ if(id === SINA_ID) return "Sina";
+ if(id === RJ_ID) return "rj";
  return "Unknown";
 }
-function showError(message){$("error").textContent=message}
-function showChat(){
- $("login").style.display="none";
- $("chat").style.display="block";
- $("error").textContent="";
+
+function showError(message){
+ $("error").textContent = message;
 }
 
-// MESSAGES
+function showChat(){
+ $("login").style.display = "none";
+ $("chat").style.display = "block";
+ $("error").textContent = "";
+}
+
 async function loadMessages(){
- if(!currentUser)return;
- if(loading){refreshAgain=true;return}
+ if(!currentUser) return;
+ if(loading){refreshAgain=true;return;}
  loading=true;
+
  try{
   do{
    refreshAgain=false;
+
    const result=await tablesDB.listRows({
-    databaseId:DATABASE_ID,tableId:TABLE_ID,
-    queries:[Query.orderAsc("timestamp"),Query.limit(100)]
+    databaseId:DATABASE_ID,
+    tableId:TABLE_ID,
+    queries:[
+     Query.orderAsc("timestamp"),
+     Query.limit(100)
+    ]
    });
+
    $("messages").innerHTML="";
+
    result.rows.forEach(row=>{
     const box=document.createElement("div");
     box.className="msg";
+
     const name=document.createElement("div");
     name.className="name";
     name.textContent=displayName(row.Sender);
+
     const body=document.createElement("div");
     body.textContent=row.Content||"";
     box.append(name,body);
@@ -129,166 +134,94 @@ async function loadMessages(){
     if(row.Sender===currentUser.$id){
      const actions=document.createElement("div");
      actions.className="actions";
+
      const edit=document.createElement("button");
      edit.textContent="ویرایش";
+
      edit.onclick=async()=>{
       const value=prompt("متن جدید:",row.Content);
       if(value===null||!value.trim())return;
       try{
        await tablesDB.updateRow({
-        databaseId:DATABASE_ID,tableId:TABLE_ID,
-        rowId:row.$id,data:{Content:value.trim()}
+        databaseId:DATABASE_ID,
+        tableId:TABLE_ID,
+        rowId:row.$id,
+        data:{Content:value.trim()}
        });
        await loadMessages();
-      }catch(e){alert("خطا در ویرایش: "+e.message)}
+      }catch(e){alert("خطا در ویرایش: "+e.message);}
      };
+
      const del=document.createElement("button");
      del.textContent="حذف";
      del.className="secondary";
+
      del.onclick=async()=>{
       if(!confirm("پیام حذف شود؟"))return;
       try{
        await tablesDB.deleteRow({
-        databaseId:DATABASE_ID,tableId:TABLE_ID,rowId:row.$id
+        databaseId:DATABASE_ID,
+        tableId:TABLE_ID,
+        rowId:row.$id
        });
        await loadMessages();
-      }catch(e){alert("خطا در حذف: "+e.message)}
+      }catch(e){alert("خطا در حذف: "+e.message);}
      };
+
      actions.append(edit,del);
      box.append(actions);
     }
+
     $("messages").append(box);
    });
+
    $("messages").scrollTop=$("messages").scrollHeight;
   }while(refreshAgain);
+
  }catch(e){
   $("status").textContent="خطا در دریافت پیام‌ها";
   console.error(e);
- }finally{loading=false}
-}
-
-// PRESENCE
-async function updateMyPresence(online=true){
- if(!currentUser)return;
- const data={
-  UserId:currentUser.$id,
-  LastSeen:new Date().toISOString(),
-  Online:online
- };
- try{
-  await tablesDB.updateRow({
-   databaseId:DATABASE_ID,
-   tableId:PRESENCE_TABLE_ID,
-   rowId:currentUser.$id,
-   data
-  });
- }catch(e){
-  if(!online)throw e;
-  await tablesDB.createRow({
-   databaseId:DATABASE_ID,
-   tableId:PRESENCE_TABLE_ID,
-   rowId:currentUser.$id,
-   data,
-   permissions:[
-    Permission.read(Role.users()),
-    Permission.update(Role.user(currentUser.$id))
-   ]
-  });
+  showError(e.message);
+ }finally{
+  loading=false;
  }
 }
 
-async function loadPresence(){
- if(!currentUser)return;
- try{
-  const result=await tablesDB.listRows({
-   databaseId:DATABASE_ID,
-   tableId:PRESENCE_TABLE_ID,
-   queries:[Query.limit(10)]
-  });
-  presenceRows=result.rows;
-  renderPresence();
- }catch(e){console.error("Presence:",e)}
-}
-
-function renderPresence(){
- const now=Date.now();
- function show(id,elementId){
-  const element=$(elementId);
-  const row=presenceRows.find(x=>x.UserId===id);
-  if(!row){
-   element.textContent="هنوز وارد نشده";
-   element.className="offline";
-   return;
-  }
-  const lastSeen=new Date(row.LastSeen).getTime();
-  const isOnline=row.Online===true&&
-   Number.isFinite(lastSeen)&&now-lastSeen<=60000;
-  if(isOnline){
-   element.textContent="● آنلاین";
-   element.className="online";
-  }else{
-   const time=Number.isFinite(lastSeen)?
-    new Date(lastSeen).toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"}):
-    "نامشخص";
-   element.textContent="آخرین بازدید: "+time;
-   element.className="offline";
-  }
- }
- show(SINA_ID,"sinaPresence");
- show(RJ_ID,"rjPresence");
-}
-
-function startPresence(){
- updateMyPresence(true).catch(e=>{
-  console.error("Presence update:",e);
-  $("status").textContent="خطا در ثبت وضعیت آنلاین";
- });
- loadPresence();
- heartbeatTimer=setInterval(()=>{
-  updateMyPresence(true).catch(console.error);
- },30000);
- displayTimer=setInterval(renderPresence,5000);
- presenceSubscription=realtime.subscribe(
-  `tablesdb.${DATABASE_ID}.tables.${PRESENCE_TABLE_ID}.rows`,
-  ()=>loadPresence()
- );
-}
-
-function stopPresenceTimers(){
- if(heartbeatTimer){clearInterval(heartbeatTimer);heartbeatTimer=null}
- if(displayTimer){clearInterval(displayTimer);displayTimer=null}
-}
-
-// CHAT
 async function startChat(){
  currentUser=await account.get();
- if(currentUser.$id!==SINA_ID&&currentUser.$id!==RJ_ID){
+
+ if(currentUser.$id!==SINA_ID && currentUser.$id!==RJ_ID){
   await account.deleteSession({sessionId:"current"});
   currentUser=null;
   throw new Error("این حساب اجازه ورود ندارد.");
  }
+
  showChat();
  $("status").textContent="متصل";
  await loadMessages();
- startPresence();
+
+ if(subscription) await subscription.unsubscribe();
+
  subscription=await realtime.subscribe(
   `tablesdb.${DATABASE_ID}.tables.${TABLE_ID}.rows`,
   ()=>loadMessages()
  );
 }
 
-// LOGIN
 $("loginBtn").onclick=async()=>{
  const username=$("username").value.trim().toLowerCase();
  const password=$("password").value;
  const email=USERS[username];
+
  if(!email||!password){
   showError("نام کاربری یا رمز عبور را بررسی کن.");
   return;
  }
+
  $("loginBtn").disabled=true;
  $("loginBtn").textContent="در حال ورود...";
  showError("");
+
  try{
   await account.createEmailPasswordSession({email,password});
   await startChat();
@@ -301,14 +234,16 @@ $("loginBtn").onclick=async()=>{
  }
 };
 
-// SEND
 $("sendBtn").onclick=async()=>{
  const content=$("message").value.trim();
  if(!content||!currentUser)return;
+
  $("sendBtn").disabled=true;
  try{
   await tablesDB.createRow({
-   databaseId:DATABASE_ID,tableId:TABLE_ID,rowId:ID.unique(),
+   databaseId:DATABASE_ID,
+   tableId:TABLE_ID,
+   rowId:ID.unique(),
    data:{
     Content:content,
     Sender:currentUser.$id,
@@ -320,69 +255,43 @@ $("sendBtn").onclick=async()=>{
     Permission.delete(Role.user(currentUser.$id))
    ]
   });
+
   $("message").value="";
   await loadMessages();
- }catch(e){alert("خطا در ارسال پیام:\n"+e.message)}
- finally{$("sendBtn").disabled=false}
+ }catch(e){
+  console.error(e);
+  alert("خطا در ارسال پیام:\n"+e.message);
+ }finally{
+  $("sendBtn").disabled=false;
+ }
 };
+
 $("message").addEventListener("keydown",e=>{
  if(e.key==="Enter")$("sendBtn").click();
 });
 
-// LOGOUT
 $("logoutBtn").onclick=async()=>{
- if(leaving)return;
- leaving=true;
- $("logoutBtn").disabled=true;
- $("logoutBtn").textContent="در حال خروج...";
-
  try{
-  stopPresenceTimers();
-
-  // ثبت آفلاین شدن
-  try{await updateMyPresence(false)}
-  catch(e){console.error("Presence logout:",e)}
-
   if(subscription){
-   try{await subscription.unsubscribe()}catch(e){}
+   await subscription.unsubscribe();
    subscription=null;
   }
-  if(presenceSubscription){
-   try{await presenceSubscription.unsubscribe()}catch(e){}
-   presenceSubscription=null;
-  }
-
-  try{await account.deleteSession({sessionId:"current"})}
-  catch(e){console.error("Session logout:",e)}
-
- }finally{
+  await realtime.disconnect();
+  await account.deleteSession({sessionId:"current"});
   currentUser=null;
-  presenceRows=[];
   $("chat").style.display="none";
   $("login").style.display="block";
   $("messages").innerHTML="";
   $("password").value="";
   $("username").value="";
-  $("sinaPresence").textContent="در حال بررسی...";
-  $("rjPresence").textContent="در حال بررسی...";
-  try{await realtime.disconnect()}catch(e){}
-  $("logoutBtn").disabled=false;
-  $("logoutBtn").textContent="خروج";
-  leaving=false;
- }
+ }catch(e){showError(e.message);}
 };
 
-// LOCAL DISPLAY WHEN TAB RETURNS
-document.addEventListener("visibilitychange",()=>{
- if(!document.hidden&&currentUser){
-  updateMyPresence(true).catch(console.error);
-  loadPresence();
- }
-});
-
-// INITIALIZE
 (async()=>{
- try{await account.deleteSession({sessionId:"current"})}catch(e){}
+ try{
+  await account.deleteSession({sessionId:"current"});
+ }catch(e){}
+
  $("loginBtn").disabled=false;
  $("loginBtn").textContent="ورود به چت";
 })();
