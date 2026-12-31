@@ -18,11 +18,11 @@ body{
  border-radius:18px;padding:22px
 }
 h2{text-align:center}
-input,button,select{
+input,button{
  width:100%;padding:13px;margin:7px 0;
  border:0;border-radius:10px;font-size:15px
 }
-input,select{background:#293344;color:white}
+input{background:#293344;color:white}
 button{
  background:#5279ed;color:white;
  cursor:pointer;font-weight:bold
@@ -39,6 +39,7 @@ button{
 .actions{display:flex;gap:5px}
 .actions button{font-size:12px;padding:7px}
 #error{color:#ff7777;direction:ltr;text-align:center;overflow-wrap:anywhere}
+#status{text-align:center;color:#a8c4ff;font-size:12px}
 </style>
 </head>
 
@@ -55,14 +56,8 @@ button{
 
 <div class="panel" id="chat">
 <h2>Private Chat</h2>
-
-<select id="identity">
-<option value="Sina">Sina</option>
-<option value="rj">rj</option>
-</select>
-
+<p id="status">متصل</p>
 <div id="messages"></div>
-
 <input id="message" placeholder="پیامت رو بنویس...">
 <button id="sendBtn">ارسال پیام</button>
 <button class="secondary" id="logoutBtn">خروج</button>
@@ -70,154 +65,249 @@ button{
 
 </div>
 
-<script type="module">
+<script src="https://cdn.jsdelivr.net/npm/appwrite@29.0.0"></script>
+<script>
+const {
+ Client, Account, TablesDB, Realtime,
+ ID, Permission, Role
+} = Appwrite;
 
-import {initializeApp}
-from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+// اطلاعات پروژه Appwrite
+const ENDPOINT = "https://nyc.cloud.appwrite.io/v1";
+const PROJECT_ID = "6b364e990035096d16ee";
+const DATABASE_ID = "6b364f0b002a2c197f0c";
+const TABLE_ID = "6b364f380018102e32a2";
 
-import {
- getAuth,signInWithEmailAndPassword,
- signOut,onAuthStateChanged
+// شناسه دو حساب
+const SINA_ID = "6b36547b003dc70a1486";
+const RJ_ID = "6b3654bf0001ade3d8cf";
+
+const client = new Client()
+ .setEndpoint(ENDPOINT)
+ .setProject(PROJECT_ID);
+
+const account = new Account(client);
+const tablesDB = new TablesDB(client);
+const realtime = new Realtime(client);
+
+const $ = id => document.getElementById(id);
+
+let currentUser = null;
+let unsubscribe = null;
+let loadingMessages = false;
+
+function displayName(userId){
+ if(userId === SINA_ID) return "Sina";
+ if(userId === RJ_ID) return "rj";
+ return "کاربر";
 }
-from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 
-import {
- getDatabase,ref,push,onValue,update,remove
+function showError(message){
+ $("error").textContent = message;
 }
-from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
 
-const firebaseConfig = {
- apiKey: "AIzaSyCRTVVk7qEvciY8fZekQW4yfgRU4TYPeg0",
- authDomain: "chat-60d98.firebaseapp.com",
- databaseURL: "https://chat-60d98-default-rtdb.firebaseio.com",
- projectId: "chat-60d98",
- storageBucket: "chat-60d98.firebasestorage.app",
- messagingSenderId: "487586960783",
- appId: "1:487586960783:web:b18beb0af1336c90ad67fa"
-};
+async function loadMessages(){
+ if(!currentUser || loadingMessages) return;
 
-const app=initializeApp(firebaseConfig);
-const auth=getAuth(app);
-const db=getDatabase(app);
-const messagesRef=ref(db,"messages");
+ loadingMessages = true;
 
-const $=id=>document.getElementById(id);
-let unsubscribe=null;
-
-$("loginBtn").onclick=async()=>{
- $("error").textContent="در حال ورود...";
  try{
-  await signInWithEmailAndPassword(
-   auth,
-   $("email").value.trim(),
-   $("password").value
+  const result = await tablesDB.listRows({
+   databaseId: DATABASE_ID,
+   tableId: TABLE_ID
+  });
+
+  const rows = result.rows || [];
+  rows.sort((a,b) =>
+   new Date(a.timestamp) - new Date(b.timestamp)
   );
-  $("error").textContent="";
- }catch(e){
-  $("error").textContent=e.code;
- }
-};
 
-onAuthStateChanged(auth,user=>{
- $("login").style.display=user?"none":"block";
- $("chat").style.display=user?"block":"none";
+  $("messages").innerHTML = "";
 
- if(user){
-  listenMessages();
- }else if(unsubscribe){
-  unsubscribe();
-  unsubscribe=null;
- }
-});
+  rows.forEach(row => {
+   const box = document.createElement("div");
+   box.className = "msg";
 
-function listenMessages(){
+   const name = document.createElement("div");
+   name.className = "name";
+   name.textContent = displayName(row.sender);
 
- if(unsubscribe)unsubscribe();
-
- unsubscribe=onValue(messagesRef,snapshot=>{
-
-  const data=snapshot.val()||{};
-  $("messages").innerHTML="";
-
-  Object.entries(data).forEach(([id,m])=>{
-
-   const box=document.createElement("div");
-   box.className="msg";
-
-   const name=document.createElement("div");
-   name.className="name";
-   name.textContent=m.name||"کاربر";
-
-   const body=document.createElement("div");
-   body.textContent=m.text||"";
+   const body = document.createElement("div");
+   body.textContent = row.content || "";
 
    box.append(name,body);
 
-   const actions=document.createElement("div");
-   actions.className="actions";
+   // فقط صاحب پیام می‌تواند آن را ویرایش یا حذف کند
+   if(row.sender === currentUser.$id){
+    const actions = document.createElement("div");
+    actions.className = "actions";
 
-   const edit=document.createElement("button");
-   edit.textContent="ویرایش";
+    const edit = document.createElement("button");
+    edit.textContent = "ویرایش";
 
-   edit.onclick=async()=>{
-    const value=prompt("متن جدید:",m.text);
-    if(value!==null&&value.trim()){
-     await update(ref(db,"messages/"+id),{
-      text:value.trim()
-     });
-    }
-   };
+    edit.onclick = async () => {
+     const value = prompt("متن جدید:",row.content);
+     if(value === null || !value.trim()) return;
 
-   const del=document.createElement("button");
-   del.textContent="حذف";
-   del.className="secondary";
+     try{
+      await tablesDB.updateRow({
+       databaseId: DATABASE_ID,
+       tableId: TABLE_ID,
+       rowId: row.$id,
+       data: {content:value.trim()}
+      });
+      await loadMessages();
+     }catch(e){
+      alert("خطا در ویرایش: " + e.message);
+     }
+    };
 
-   del.onclick=async()=>{
-    if(confirm("پیام حذف شود؟")){
-     await remove(ref(db,"messages/"+id));
-    }
-   };
+    const del = document.createElement("button");
+    del.textContent = "حذف";
+    del.className = "secondary";
 
-   actions.append(edit,del);
-   box.append(actions);
+    del.onclick = async () => {
+     if(!confirm("پیام حذف شود؟")) return;
+
+     try{
+      await tablesDB.deleteRow({
+       databaseId: DATABASE_ID,
+       tableId: TABLE_ID,
+       rowId: row.$id
+      });
+      await loadMessages();
+     }catch(e){
+      alert("خطا در حذف: " + e.message);
+     }
+    };
+
+    actions.append(edit,del);
+    box.append(actions);
+   }
+
    $("messages").append(box);
-
   });
 
-  $("messages").scrollTop=$("messages").scrollHeight;
-
- },e=>{
-  $("error").textContent=e.code;
- });
-
-}
-
-$("sendBtn").onclick=async()=>{
-
- const text=$("message").value.trim();
- if(!text)return;
-
- try{
-  await push(messagesRef,{
-   name:$("identity").value,
-   text,
-   createdAt:Date.now()
-  });
-
-  $("message").value="";
+  $("messages").scrollTop = $("messages").scrollHeight;
 
  }catch(e){
-  alert(e.code);
+  $("status").textContent = "خطا در دریافت پیام‌ها";
+  showError(e.message);
+ }finally{
+  loadingMessages = false;
+ }
+}
+
+async function startChat(){
+ currentUser = await account.get();
+
+ if(currentUser.$id !== SINA_ID && currentUser.$id !== RJ_ID){
+  await account.deleteSession({sessionId:"current"});
+  throw new Error("این حساب مجاز به ورود نیست.");
  }
 
+ $("login").style.display = "none";
+ $("chat").style.display = "block";
+ $("error").textContent = "";
+ $("status").textContent = "متصل";
+
+ await loadMessages();
+
+ if(unsubscribe) unsubscribe();
+
+ unsubscribe = realtime.subscribe(
+  `tablesdb.${DATABASE_ID}.tables.${TABLE_ID}.rows`,
+  () => loadMessages()
+ );
+}
+
+$("loginBtn").onclick = async () => {
+ const email = $("email").value.trim();
+ const password = $("password").value;
+
+ if(!email || !password){
+  showError("ایمیل و رمز عبور را وارد کن.");
+  return;
+ }
+
+ $("loginBtn").disabled = true;
+ $("loginBtn").textContent = "در حال ورود...";
+ showError("");
+
+ try{
+  await account.createEmailPasswordSession({email,password});
+  await startChat();
+ }catch(e){
+  showError(e.message);
+ }finally{
+  $("loginBtn").disabled = false;
+  $("loginBtn").textContent = "ورود به چت";
+ }
+};
+
+$("sendBtn").onclick = async () => {
+ const content = $("message").value.trim();
+ if(!content || !currentUser) return;
+
+ $("sendBtn").disabled = true;
+
+ try{
+  await tablesDB.createRow({
+   databaseId: DATABASE_ID,
+   tableId: TABLE_ID,
+   rowId: ID.unique(),
+   data: {
+    content: content,
+    sender: currentUser.$id,
+    timestamp: new Date().toISOString()
+   },
+   permissions: [
+    Permission.read(Role.users()),
+    Permission.update(Role.user(currentUser.$id)),
+    Permission.delete(Role.user(currentUser.$id))
+   ]
+  });
+
+  $("message").value = "";
+  await loadMessages();
+
+ }catch(e){
+  alert("خطا در ارسال پیام: " + e.message);
+ }finally{
+  $("sendBtn").disabled = false;
+ }
 };
 
 $("message").addEventListener("keydown",e=>{
- if(e.key==="Enter")$("sendBtn").click();
+ if(e.key === "Enter") $("sendBtn").click();
 });
 
-$("logoutBtn").onclick=()=>signOut(auth);
+$("logoutBtn").onclick = async () => {
+ try{
+  if(unsubscribe) unsubscribe();
+  unsubscribe = null;
 
+  await account.deleteSession({sessionId:"current"});
+
+  currentUser = null;
+  $("chat").style.display = "none";
+  $("login").style.display = "block";
+  $("messages").innerHTML = "";
+  $("password").value = "";
+  showError("");
+ }catch(e){
+  showError(e.message);
+ }
+};
+
+// درخواست ورود مجدد با هر بار باز شدن صفحه
+(async()=>{
+ try{
+  await account.deleteSession({sessionId:"current"});
+ }catch(e){
+  // اگر نشست قبلی وجود نداشته باشد، مشکلی نیست.
+ }
+})();
 </script>
 </body>
 </html>
